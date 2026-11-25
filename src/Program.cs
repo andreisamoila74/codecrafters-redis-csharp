@@ -28,7 +28,19 @@ while (true)
         {
             bytesRead = socket.Receive(buffer);
             if (bytesRead > 0)
-                socket.Send(Encoding.UTF8.GetBytes("+PONG\r\n"));
+            {
+                string request = Encoding.UTF8.GetString(buffer, 0, bytesRead);
+                string[] parts = request.Split("\r\n");
+                string command = parts[2].ToUpperInvariant();
+
+                string response = "";
+                if (command == "PING")
+                    response = "+PONG\r\n";
+                else if (command == "ECHO")
+                    response = $"{parts[3]}\r\n{parts[4]}\r\n";
+
+                socket.Send(Encoding.UTF8.GetBytes(response));
+            }
         }
         catch (SocketException)
         {
