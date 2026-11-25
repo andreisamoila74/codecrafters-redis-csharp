@@ -10,10 +10,13 @@ server.Start();
 while (true)
 {
     Socket client = server.AcceptSocket();
+    var buffer = new byte[1024];
 
-    // var buffer = new byte[1024];
-    // int read = client.Receive(buffer);
-
-    // string text = Encoding.UTF8.GetString(buffer, 0, read);
-    client.Send(Encoding.UTF8.GetBytes("+PONG\r\n"));
+    while (true)
+    {
+        int bytesRead = client.Receive(buffer);
+        if (bytesRead == 0)
+            break;
+        client.Send(Encoding.UTF8.GetBytes("+PONG\r\n"));
+    }
 }
