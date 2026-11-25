@@ -15,5 +15,5 @@ while (true)
     // int read = client.Receive(buffer);
 
     // string text = Encoding.UTF8.GetString(buffer, 0, read);
-    Console.WriteLine("+PONG\r\n");
+    client.Send(Encoding.UTF8.GetBytes("+PONG\r\n"));
 }
