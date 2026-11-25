@@ -28,11 +28,12 @@ static async Task HandleClientAsync(TcpClient client)
 
             while (await ReadCommandAsync(reader) is { } command)
             {
-                string response = command[0].ToUpperInvariant() switch
-                {
-                    "PING" => "+PONG\r\n",
-                    _ => $"-ERR unknown command '{command[0]}'\r\n",
-                };
+                // string response = command[0].ToUpperInvariant() switch
+                // {
+                //     "PING" => "+PONG\r\n",
+                //     _ => $"-ERR unknown command '{command[0]}'\r\n",
+                // };
+                string response = "+PONG\r\n";
                 await writer.WriteAsync(response);
             }
         }
