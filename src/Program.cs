@@ -7,6 +7,7 @@ Console.WriteLine("Logs from your program will appear here!");
 TcpListener server = new TcpListener(IPAddress.Any, 6379);
 server.Start();
 
+var redisCache = new Dictionary<string, string>();
 var clients = new List<Socket>();
 var buffer = new byte[1024];
 
@@ -30,18 +31,9 @@ while (true)
             if (bytesRead > 0)
             {
                 string request = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-                string[] parts = request.Split("\r\n");
-                string command = parts[2].ToUpperInvariant();
-
-                string response = "";
-                if (command == "PING")
-                    response = "+PONG\r\n";
-                else if (command == "ECHO")
-                    response = $"{parts[3]}\r\n{parts[4]}\r\n";
-
-                socket.Send(Encoding.UTF8.GetBytes(response));
+                ParseCommand(socket, request);
             }
-        }
+        } 
         catch (SocketException)
         {
             bytesRead = 0;
@@ -54,3 +46,39 @@ while (true)
         }
     }
 }
+
+void ParseCommand(Socket socket, string request)
+{
+    string[] parts = request.Split("\r\n");
+    string command = parts[2].ToUpperInvariant();
+
+    if (command == "PING")
+    {
+        SendResponse(socket, "+PONG\r\n");
+    }
+    else if (command == "ECHO")
+    {
+        SendResponse(socket, $"{parts[3]}\r\n{parts[4]}\r\n");
+    }
+    else if (command == "SET")
+    {
+        string key = parts[3];
+        string value = parts[4];
+        redisCache[key] = value;
+        SendResponse(socket, "+OK\r\n");
+    }
+    else if (command == "GET")
+    {
+        string key = parts[3];
+        if (redisCache.TryGetValue(key, out string value))
+        {
+            SendResponse(socket, $"${value.Length}\r\n{value}\r\n");
+        }
+        else
+        {
+            SendResponse(socket, "$-1\r\n");
+        }
+    }
+}
+
+static void SendResponse(Socket socket, string response) => socket.Send(Encoding.UTF8.GetBytes(response));
