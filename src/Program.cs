@@ -62,14 +62,14 @@ void ParseCommand(Socket socket, string request)
     }
     else if (command == "SET")
     {
-        string key = parts[3];
-        string value = parts[4];
+        string key = parts[4];
+        string value = parts[6];
         redisCache[key] = value;
         SendResponse(socket, "+OK\r\n");
     }
     else if (command == "GET")
     {
-        string key = parts[3];
+        string key = parts[4];
         if (redisCache.TryGetValue(key, out string value))
         {
             SendResponse(socket, $"${value.Length}\r\n{value}\r\n");
@@ -81,4 +81,10 @@ void ParseCommand(Socket socket, string request)
     }
 }
 
-static void SendResponse(Socket socket, string response) => socket.Send(Encoding.UTF8.GetBytes(response));
+// static void SendResponse(Socket socket, string response) => socket.Send(Encoding.UTF8.GetBytes(response));
+
+static void SendResponse(Socket socket, string response)
+{
+    Console.WriteLine($"-> {response.Replace("\r\n", "\\r\\n")}");
+    socket.Send(Encoding.UTF8.GetBytes(response));
+}
