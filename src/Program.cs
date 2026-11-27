@@ -4,7 +4,7 @@ using System.Text;
 
 Console.WriteLine("Logs from your program will appear here!");
 
-TcpListener server = new TcpListener(IPAddress.Any, 6379);
+TcpListener server = new(IPAddress.Any, 6379);
 server.Start();
 
 var redisCache = new Dictionary<string, CacheEntry>();
@@ -48,7 +48,6 @@ while (true)
     }
 }
 
-// "*3\r\n$3\r\nSET\r\n$3\r\nfoo\r\n$3\r\nbar\r\n"  ->  ["SET", "foo", "bar"]
 static string[] ParseCommand(string request)
 {
     string[] parts = request.Split("\r\n");
@@ -67,10 +66,10 @@ static string HandleCommand(string[] args, Dictionary<string, CacheEntry> cache)
         "ECHO" => BulkString(args[1]),
         "SET" => Set(args, cache),
         "GET" => Get(args[1], cache),
+        "RPUSH" => RPush(args, cache),
         _ => Error($"unknown command '{args[0]}'"),
     };
 
-// SET key value [EX seconds | PX milliseconds]
 static string Set(string[] args, Dictionary<string, CacheEntry> cache)
 {
     long? expiresAt = null;
@@ -87,20 +86,52 @@ static string Set(string[] args, Dictionary<string, CacheEntry> cache)
             return Error($"unsupported option '{args[3]}'");
     }
 
-    cache[args[1]] = new CacheEntry(args[2], expiresAt);
+    cache[args[1]] = new CacheEntry(new RedisStringValue(args[2]), expiresAt);
     return SimpleString("OK");
 }
 
 static string Get(string key, Dictionary<string, CacheEntry> cache)
 {
     if (cache.TryGetValue(key, out var entry)
-        && (entry.ExpiresAt is null || NowMs() <= entry.ExpiresAt))
+        && !IsExpired(entry))
     {
-        return BulkString(entry.Value);
+        if (entry.Value is RedisStringValue stringValue)
+        {
+            return BulkString(stringValue.Value);
+        }
+        if (entry.Value is RedisListValue listValue)
+        {
+            return BulkString(string.Join(",", listValue.Values));
+        }
     }
 
     cache.Remove(key);
     return NullBulkString();
+}
+
+static bool IsExpired(CacheEntry entry) =>
+    entry.ExpiresAt is not null && NowMs() > entry.ExpiresAt;
+
+static string RPush(string[] args, Dictionary<string, CacheEntry> cache)
+{
+    string key = args[1];
+    RedisListValue listValue;
+    if (!cache.TryGetValue(key, out var entry) || IsExpired(entry))
+    {
+        listValue = new RedisListValue([]);
+        cache[key] = new CacheEntry(listValue, null);
+    }
+    else if (entry.Value is RedisListValue existing)
+    {
+        listValue = existing;
+    }
+    else
+    {
+        return Error($"WRONGTYPE Operation against a key holding the wrong kind of value");
+    }
+
+    listValue.Values.AddRange(args[2..]);
+    return Integer(listValue.Values.Count);
 }
 
 static void SendResponse(Socket socket, string response)
@@ -109,12 +140,16 @@ static void SendResponse(Socket socket, string response)
     socket.Send(Encoding.UTF8.GetBytes(response));
 }
 
-// RESP encoding, all in one place
 static string SimpleString(string value) => $"+{value}\r\n";
 static string BulkString(string value) => $"${Encoding.UTF8.GetByteCount(value)}\r\n{value}\r\n";
 static string NullBulkString() => "$-1\r\n";
 static string Error(string message) => $"-ERR {message}\r\n";
+static string Integer(long value) => $":{value}\r\n";
 
 static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-record struct CacheEntry(string Value, long? ExpiresAt);
+record struct CacheEntry(RedisValue Value, long? ExpiresAt);
+
+abstract record RedisValue;
+record RedisStringValue(string Value): RedisValue;
+record RedisListValue(List<string> Values): RedisValue;
