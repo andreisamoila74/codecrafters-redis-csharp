@@ -7,7 +7,7 @@ Console.WriteLine("Logs from your program will appear here!");
 TcpListener server = new(IPAddress.Any, 6379);
 server.Start();
 
-var redisCache = new Dictionary<string, CacheEntry>();
+var redisCache = new RedisCache();
 var clients = new List<Socket>();
 var buffer = new byte[1024];
 
@@ -59,7 +59,7 @@ static string[] ParseCommand(string request)
     return args;
 }
 
-static string HandleCommand(string[] args, Dictionary<string, CacheEntry> cache) =>
+static string HandleCommand(string[] args, RedisCache cache) =>
     args[0].ToUpperInvariant() switch
     {
         "PING" => SimpleString("PONG"),
@@ -72,7 +72,7 @@ static string HandleCommand(string[] args, Dictionary<string, CacheEntry> cache)
         _ => Error($"unknown command '{args[0]}'"),
     };
 
-static string Set(string[] args, Dictionary<string, CacheEntry> cache)
+static string Set(string[] args, RedisCache cache)
 {
     long? expiresAt = null;
     if (args.Length >= 5)
@@ -88,126 +88,89 @@ static string Set(string[] args, Dictionary<string, CacheEntry> cache)
             return Error($"unsupported option '{args[3]}'");
     }
 
-    cache[args[1]] = new CacheEntry(new RedisStringValue(args[2]), expiresAt);
+    cache.Set(args[1], new RedisStringValue(args[2]), expiresAt);
     return SimpleString("OK");
 }
 
-static string Get(string key, Dictionary<string, CacheEntry> cache)
-{
-    if (cache.TryGetValue(key, out var entry)
-        && !IsExpired(entry))
+static string Get(string key, RedisCache cache) =>
+    cache.Get(key) switch
     {
-        if (entry.Value is RedisStringValue stringValue)
-        {
-            return BulkString(stringValue.Value);
-        }
-        if (entry.Value is RedisListValue listValue)
-        {
-            return BulkString(string.Join(",", listValue.Values));
-        }
-    }
+        null => NullBulkString(),
+        RedisStringValue stringValue => BulkString(stringValue.Value),
+        _ => NullBulkString(),
+    };
 
-    cache.Remove(key);
-    return NullBulkString();
-}
-
-static bool IsExpired(CacheEntry entry) =>
-    entry.ExpiresAt is not null && NowMs() > entry.ExpiresAt;
-
-static string RPush(string[] args, Dictionary<string, CacheEntry> cache)
+static string RPush(string[] args, RedisCache cache)
 {
     string key = args[1];
-    RedisListValue listValue;
-    if (!cache.TryGetValue(key, out var entry) || IsExpired(entry))
+    RedisListValue list;
+
+    switch (cache.Get(key))
     {
-        listValue = new RedisListValue([]);
-        cache[key] = new CacheEntry(listValue, null);
-    }
-    else if (entry.Value is RedisListValue existing)
-    {
-        listValue = existing;
-    }
-    else
-    {
-        return Error($"WRONGTYPE Operation against a key holding the wrong kind of value");
+        case null:
+            list = new RedisListValue([]);
+            cache.Set(key, list);
+            break;
+        case RedisListValue existing:
+            list = existing;
+            break;
+        default:
+            return WrongType();
     }
 
-    listValue.Values.AddRange(args[2..]);
-    return Integer(listValue.Values.Count);
+    list.Values.AddRange(args[2..]);
+    return Integer(list.Values.Count);
 }
 
-static string LRange(string[] args, Dictionary<string, CacheEntry> cache)
+static string LRange(string[] args, RedisCache cache)
 {
     if (args.Length != 4)
-    {
         return Error("wrong number of arguments for 'lrange' command");
-    }
-
-    var results = new List<string>();
-    var list = Get(args[1], cache);
-    if (list == NullBulkString())
-    {
-        return RESPArray(results);
-    }
-
-    var listValues = cache[args[1]].Value as RedisListValue;
-    if (listValues == null)
-    {
-        return RESPArray([]);
-    }
 
     if (!int.TryParse(args[2], out int start) || !int.TryParse(args[3], out int stop))
-    {
         return Error("value is not an integer or out of range");
+
+    RedisListValue list;
+    switch (cache.Get(args[1]))
+    {
+        case null:
+            return RESPArray([]);
+        case RedisListValue existing:
+            list = existing;
+            break;
+        default:
+            return WrongType();
     }
 
-    if (start < 0)
-    {
-        start += listValues.Values.Count;
-        if (start < 0)
-        {
-            start = 0;
-        }
-    }
+    int count = list.Values.Count;
 
-    if (stop < 0)
-    {
-        stop += listValues.Values.Count;
-        if (stop < 0)
-        {
-            stop = 0;
-        }
-    }
+    if (start < 0) start += count;
+    if (stop < 0) stop += count;
+    if (start < 0) start = 0;
+    if (stop >= count) stop = count - 1;
 
     if (start > stop)
-    {
-        return RESPArray(results);
-    }
+        return RESPArray([]);
 
-    for (int i = start; i <= stop && i < listValues.Values.Count; i++)
-    {
-        results.Add(listValues.Values[i]);
-    }
-
-    return RESPArray(results);
+    return RESPArray(list.Values.GetRange(start, stop - start + 1));
 }
 
-static string LPush(string[] args, Dictionary<string, CacheEntry> cache)
+static string LPush(string[] args, RedisCache cache)
 {
     string key = args[1];
     RedisListValue listValue;
-    if (!cache.TryGetValue(key, out var entry) || IsExpired(entry))
+
+    switch (cache.Get(key))
     {
-        listValue = new RedisListValue(new List<string>());
-        cache[key] = new CacheEntry(listValue, null);
-    }
-    else if (entry.Value is RedisListValue existing)
-    {
-        listValue = existing;
-    }
-    else
-    {
-        return "-1";
+        case null:
+            listValue = new RedisListValue([]);
+            cache.Set(key, listValue);
+            break;
+        case RedisListValue existing:
+            listValue = existing;
+            break;
+        default:
+            return WrongType();
     }
 
     for (int i = 2; i < args.Length; i++)
@@ -230,11 +193,6 @@ static string Error(string message) => $"-ERR {message}\r\n";
 static string Integer(long value) => $":{value}\r\n";
 static string RESPArray(IReadOnlyCollection<string> items) =>
     $"*{items.Count}\r\n{string.Concat(items.Select(BulkString))}";
+static string WrongType() => Error("WRONGTYPE Operation against a key holding the wrong kind of value");
 
 static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-record struct CacheEntry(RedisValue Value, long? ExpiresAt);
-
-abstract record RedisValue;
-record RedisStringValue(string Value): RedisValue;
-record RedisListValue(List<string> Values): RedisValue;
