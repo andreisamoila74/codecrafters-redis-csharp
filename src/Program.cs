@@ -67,6 +67,7 @@ static string HandleCommand(string[] args, Dictionary<string, CacheEntry> cache)
         "SET" => Set(args, cache),
         "GET" => Get(args[1], cache),
         "RPUSH" => RPush(args, cache),
+        "LRANGE" => LRange(args, cache),
         _ => Error($"unknown command '{args[0]}'"),
     };
 
@@ -134,6 +135,50 @@ static string RPush(string[] args, Dictionary<string, CacheEntry> cache)
     return Integer(listValue.Values.Count);
 }
 
+static string LRange(string[] args, Dictionary<string, CacheEntry> cache)
+{
+    if (args.Length != 4)
+    {
+        return Error("wrong number of arguments for 'lrange' command");
+    }
+
+    if (!int.TryParse(args[2], out int start) || !int.TryParse(args[3], out int stop))
+    {
+        return Error("value is not an integer or out of range");
+    }
+
+    var results = new List<string>();
+    if (start > stop)
+    {
+        return RESPArray(results);
+    }
+
+    // we probably need to deal with negative indince here, but for now let's just return an error
+    if (start < 0 || stop < 0)
+    {
+        return Error("negative indices are not supported");
+    }
+
+    var list = Get(args[1], cache);
+    if (list == NullBulkString())
+    {
+        return RESPArray(results);
+    }
+
+    var listValues = cache[args[1]].Value as RedisListValue;
+    if (listValues == null)
+    {
+        return Error($"WRONGTYPE Operation against a key holding the wrong kind of value");
+    }
+
+    for (int i = start; i <= stop && i < listValues.Values.Count; i++)
+    {
+        results.Add(listValues.Values[i]);
+    }
+
+    return RESPArray(results);
+}
+
 static void SendResponse(Socket socket, string response)
 {
     Console.WriteLine($"-> {response.Replace("\r\n", "\\r\\n")}");
@@ -145,6 +190,8 @@ static string BulkString(string value) => $"${Encoding.UTF8.GetByteCount(value)}
 static string NullBulkString() => "$-1\r\n";
 static string Error(string message) => $"-ERR {message}\r\n";
 static string Integer(long value) => $":{value}\r\n";
+static string RESPArray(IReadOnlyCollection<string> items) =>
+    $"*{items.Count}\r\n{string.Concat(items.Select(BulkString))}";
 
 static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
