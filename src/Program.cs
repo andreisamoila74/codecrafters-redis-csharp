@@ -142,23 +142,7 @@ static string LRange(string[] args, Dictionary<string, CacheEntry> cache)
         return Error("wrong number of arguments for 'lrange' command");
     }
 
-    if (!int.TryParse(args[2], out int start) || !int.TryParse(args[3], out int stop))
-    {
-        return Error("value is not an integer or out of range");
-    }
-
     var results = new List<string>();
-    if (start > stop)
-    {
-        return RESPArray(results);
-    }
-
-    // we probably need to deal with negative indince here, but for now let's just return an error
-    if (start < 0 || stop < 0)
-    {
-        return Error("negative indices are not supported");
-    }
-
     var list = Get(args[1], cache);
     if (list == NullBulkString())
     {
@@ -168,7 +152,35 @@ static string LRange(string[] args, Dictionary<string, CacheEntry> cache)
     var listValues = cache[args[1]].Value as RedisListValue;
     if (listValues == null)
     {
-        return Error($"WRONGTYPE Operation against a key holding the wrong kind of value");
+        return RESPArray([]);
+    }
+
+    if (!int.TryParse(args[2], out int start) || !int.TryParse(args[3], out int stop))
+    {
+        return Error("value is not an integer or out of range");
+    }
+
+    if (start < 0)
+    {
+        start += listValues.Values.Count;
+        if (start < 0)
+        {
+            start = 0;
+        }
+    }
+
+    if (stop < 0)
+    {
+        stop += listValues.Values.Count;
+        if (stop < 0)
+        {
+            stop = 0;
+        }
+    }
+
+    if (start > stop)
+    {
+        return RESPArray(results);
     }
 
     for (int i = start; i <= stop && i < listValues.Values.Count; i++)
