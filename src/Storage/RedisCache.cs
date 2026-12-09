@@ -3,8 +3,9 @@ class RedisCache
     private record CacheEntry(RedisValue Value, long? ExpiresAt);
     private readonly Dictionary<string, CacheEntry> _cache = [];
 
-    public void Set(string key, RedisValue value, long? expiresAt = null)
+    public void Set(string key, RedisValue value, long? ttlMs = null)
     {
+        long? expiresAt = ttlMs is null ? null : NowMs() + ttlMs;
         _cache[key] = new CacheEntry(value, expiresAt);
     }
 
@@ -19,8 +20,23 @@ class RedisCache
         return null;
     }
 
+    public RedisListValue? GetOrCreateList(string key)
+    {
+        switch (Get(key))
+        {
+            case null:
+                var list = new RedisListValue([]);
+                Set(key, list);
+                return list;
+            case RedisListValue existing:
+                return existing;
+            default:
+                return null;
+        }
+    }
+
     private static  bool IsExpired(CacheEntry entry) =>
     entry.ExpiresAt is not null && NowMs() > entry.ExpiresAt;
 
-    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 }
