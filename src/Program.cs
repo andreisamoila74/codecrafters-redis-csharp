@@ -68,6 +68,7 @@ static string HandleCommand(string[] args, Dictionary<string, CacheEntry> cache)
         "GET" => Get(args[1], cache),
         "RPUSH" => RPush(args, cache),
         "LRANGE" => LRange(args, cache),
+        "LPUSH" => LPush(args, cache),
         _ => Error($"unknown command '{args[0]}'"),
     };
 
@@ -189,6 +190,31 @@ static string LRange(string[] args, Dictionary<string, CacheEntry> cache)
     }
 
     return RESPArray(results);
+}
+
+static string LPush(string[] args, Dictionary<string, CacheEntry> cache)
+{
+    string key = args[1];
+    RedisListValue listValue;
+    if (!cache.TryGetValue(key, out var entry) || IsExpired(entry))
+    {
+        listValue = new RedisListValue(new List<string>());
+        cache[key] = new CacheEntry(listValue, null);
+    }
+    else if (entry.Value is RedisListValue existing)
+    {
+        listValue = existing;
+    }
+    else
+    {
+        return "-1";
+    }
+
+    for (int i = 2; i < args.Length; i++)
+    {
+        listValue.Values.Insert(0, args[i]);
+    }
+    return Integer(listValue.Values.Count);
 }
 
 static void SendResponse(Socket socket, string response)
