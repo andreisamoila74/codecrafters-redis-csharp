@@ -20,6 +20,16 @@ class RedisCache
         return null;
     }
 
+    public RedisListValue? GetList(string key)
+    {
+        return Get(key) switch
+        {
+            null => new RedisListValue([]),
+            RedisListValue existing => existing,
+            _ => null,
+        };
+    }
+
     public RedisListValue? GetOrCreateList(string key)
     {
         switch (Get(key))
