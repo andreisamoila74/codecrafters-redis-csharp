@@ -45,6 +45,8 @@ class RedisCache
         }
     }
 
+    public void Remove(string key) => _cache.Remove(key);
+
     private static  bool IsExpired(CacheEntry entry) =>
     entry.ExpiresAt is not null && NowMs() > entry.ExpiresAt;
 
